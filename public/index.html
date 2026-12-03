@@ -80,6 +80,31 @@
                 <option value="isnet_fp16">Rápida (FP16)</option>
               </select>
             </div>
+
+            <label class="toggle-control" title="Aumenta el contraste temporalmente para detectar mejor bordes blancos sobre fondo blanco sin alterar los colores originales">
+              <input id="boostContrastCheck" type="checkbox" checked />
+              <span>Proteger blancos</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Touch-up / Mode Bar -->
+        <div class="mode-bar">
+          <div class="mode-tabs" role="tablist" aria-label="Modo de vista">
+            <button id="modeCompareBtn" type="button" class="mode-tab active" role="tab" aria-selected="true">Comparar</button>
+            <button id="modeRetouchBtn" type="button" class="mode-tab" role="tab" aria-selected="false" disabled>Retocar pincel</button>
+          </div>
+
+          <div id="retouchTools" class="retouch-tools hidden">
+            <div class="tool-group">
+              <button id="brushRestoreBtn" type="button" class="btn-tool active" title="Recuperar partes borradas de la imagen original">Restaurar</button>
+              <button id="brushEraseBtn" type="button" class="btn-tool" title="Borrar restos del fondo">Borrar</button>
+            </div>
+            <div class="brush-size-control">
+              <label for="brushSizeRange" class="control-label">Pincel: <strong id="brushSizeVal">28</strong> px</label>
+              <input id="brushSizeRange" type="range" min="4" max="120" step="2" value="28" />
+            </div>
+            <button id="undoBrushBtn" type="button" class="btn btn-ghost btn-sm" disabled>Deshacer</button>
           </div>
         </div>
 
@@ -109,6 +134,7 @@
                 </svg>
               </div>
             </div>
+            <div id="brushCursor" class="brush-cursor hidden" aria-hidden="true"></div>
             <span class="tag tag-left">Original</span>
             <span class="tag tag-right">Sin fondo (PNG)</span>
           </div>

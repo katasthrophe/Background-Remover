@@ -23,6 +23,16 @@ const els = {
   reprocessBtn: document.getElementById('reprocessBtn'),
   downloadBtn: document.getElementById('downloadBtn'),
   modelSelect: document.getElementById('modelSelect'),
+  boostContrastCheck: document.getElementById('boostContrastCheck'),
+  modeCompareBtn: document.getElementById('modeCompareBtn'),
+  modeRetouchBtn: document.getElementById('modeRetouchBtn'),
+  retouchTools: document.getElementById('retouchTools'),
+  brushRestoreBtn: document.getElementById('brushRestoreBtn'),
+  brushEraseBtn: document.getElementById('brushEraseBtn'),
+  brushSizeRange: document.getElementById('brushSizeRange'),
+  brushSizeVal: document.getElementById('brushSizeVal'),
+  undoBrushBtn: document.getElementById('undoBrushBtn'),
+  brushCursor: document.getElementById('brushCursor'),
   featherRange: document.getElementById('featherRange'),
   featherVal: document.getElementById('featherVal'),
   customBgColor: document.getElementById('customBgColor'),
@@ -35,6 +45,9 @@ const els = {
 const state = {
   sourceBlob: null,
   sourceUrl: null,
+  sourceImg: null,
+  originalCanvas: null,
+  workingCanvas: null,
   rawResultBlob: null,
   finalResultBlob: null,
   resultUrl: null,
@@ -43,6 +56,10 @@ const state = {
   height: 0,
   isProcessing: false,
   splitPercent: 50,
+  mode: 'compare', // 'compare' | 'retouch'
+  brushTool: 'restore', // 'restore' | 'erase'
+  brushSize: 28,
+  undoStack: [],
 };
 
 function showError(message) {
@@ -73,6 +90,26 @@ function setControlsEnabled(enabled) {
   els.downloadBtn.disabled = !enabled;
   els.reprocessBtn.disabled = !enabled;
   els.featherRange.disabled = !enabled;
+  els.modeRetouchBtn.disabled = !enabled;
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  const isRetouch = mode === 'retouch';
+  els.modeCompareBtn.classList.toggle('active', !isRetouch);
+  els.modeCompareBtn.setAttribute('aria-selected', String(!isRetouch));
+  els.modeRetouchBtn.classList.toggle('active', isRetouch);
+  els.modeRetouchBtn.setAttribute('aria-selected', String(isRetouch));
+  els.retouchTools.classList.toggle('hidden', !isRetouch);
+  els.compareContainer.classList.toggle('retouch-active', isRetouch);
+
+  els.originalClip.classList.toggle('hidden', isRetouch);
+  els.compareDivider.classList.toggle('hidden', isRetouch);
+  document.querySelectorAll('.tag').forEach((t) => t.classList.toggle('hidden', isRetouch));
+
+  if (!isRetouch) {
+    els.brushCursor.classList.add('hidden');
+  }
 }
 
 async function loadImageDimensions(url) {
@@ -107,15 +144,26 @@ async function handleNewFile(fileOrBlob, filename = 'imagen.png') {
   els.featherVal.textContent = '0';
 
   try {
-    const { width, height } = await loadImageDimensions(state.sourceUrl);
+    const { width, height, img } = await loadImageDimensions(state.sourceUrl);
     state.width = width;
     state.height = height;
+    state.sourceImg = img;
+
+    const origCanvas = document.createElement('canvas');
+    origCanvas.width = width;
+    origCanvas.height = height;
+    origCanvas.getContext('2d').drawImage(img, 0, 0);
+    state.originalCanvas = origCanvas;
+    state.undoStack = [];
+    els.undoBrushBtn.disabled = true;
+
     els.fileDimensions.textContent = `${width} × ${height} px`;
   } catch (err) {
     showError(err.message);
     return;
   }
 
+  setMode('compare');
   els.originalImg.src = state.sourceUrl;
   els.resultImg.src = state.sourceUrl;
   setDividerPosition(50);
@@ -139,6 +187,49 @@ function updateProgress(key, current, total) {
   }
 }
 
+async function createContrastBoostedBlob() {
+  const canvas = document.createElement('canvas');
+  canvas.width = state.width;
+  canvas.height = state.height;
+  const ctx = canvas.getContext('2d');
+  ctx.filter = 'contrast(1.26) brightness(0.95) saturate(1.12)';
+  ctx.drawImage(state.sourceImg, 0, 0);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
+async function compositeOriginalWithAlpha(maskBlob) {
+  const tempUrl = URL.createObjectURL(maskBlob);
+  try {
+    const { img } = await loadImageDimensions(tempUrl);
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = state.width;
+    outCanvas.height = state.height;
+    const outCtx = outCanvas.getContext('2d');
+    outCtx.drawImage(img, 0, 0);
+    outCtx.globalCompositeOperation = 'source-in';
+    outCtx.drawImage(state.originalCanvas, 0, 0);
+    return await new Promise((resolve) => outCanvas.toBlob(resolve, 'image/png'));
+  } finally {
+    URL.revokeObjectURL(tempUrl);
+  }
+}
+
+async function initWorkingCanvasFromBlob(blob) {
+  const tempUrl = URL.createObjectURL(blob);
+  try {
+    const { img } = await loadImageDimensions(tempUrl);
+    const wc = document.createElement('canvas');
+    wc.width = state.width;
+    wc.height = state.height;
+    wc.getContext('2d').drawImage(img, 0, 0);
+    state.workingCanvas = wc;
+    state.undoStack = [];
+    els.undoBrushBtn.disabled = true;
+  } finally {
+    URL.revokeObjectURL(tempUrl);
+  }
+}
+
 async function processCurrentImage() {
   if (!state.sourceBlob || state.isProcessing) return;
   state.isProcessing = true;
@@ -152,7 +243,10 @@ async function processCurrentImage() {
 
   try {
     const model = els.modelSelect.value;
-    const resultBlob = await removeBackground(state.sourceBlob, {
+    const useBoost = els.boostContrastCheck.checked && state.sourceImg;
+    const inputForAi = useBoost ? await createContrastBoostedBlob() : state.sourceBlob;
+
+    let resultBlob = await removeBackground(inputForAi, {
       model,
       output: {
         format: 'image/png',
@@ -161,7 +255,12 @@ async function processCurrentImage() {
       progress: (key, current, total) => updateProgress(key, current, total),
     });
 
+    if (useBoost && state.originalCanvas) {
+      resultBlob = await compositeOriginalWithAlpha(resultBlob);
+    }
+
     state.rawResultBlob = resultBlob;
+    await initWorkingCanvasFromBlob(resultBlob);
     await applyFeatherAndPreview(Number(els.featherRange.value));
     setDividerPosition(50);
   } catch (err) {
@@ -346,6 +445,47 @@ els.reprocessBtn.addEventListener('click', () => processCurrentImage());
 els.modelSelect.addEventListener('change', () => {
   if (state.sourceBlob) processCurrentImage();
 });
+els.boostContrastCheck.addEventListener('change', () => {
+  if (state.sourceBlob) processCurrentImage();
+});
+
+els.modeCompareBtn.addEventListener('click', () => setMode('compare'));
+els.modeRetouchBtn.addEventListener('click', () => {
+  if (state.workingCanvas) setMode('retouch');
+});
+
+els.brushRestoreBtn.addEventListener('click', () => {
+  state.brushTool = 'restore';
+  els.brushRestoreBtn.classList.add('active');
+  els.brushEraseBtn.classList.remove('active');
+});
+
+els.brushEraseBtn.addEventListener('click', () => {
+  state.brushTool = 'erase';
+  els.brushEraseBtn.classList.add('active');
+  els.brushRestoreBtn.classList.remove('active');
+});
+
+els.brushSizeRange.addEventListener('input', () => {
+  state.brushSize = Number(els.brushSizeRange.value);
+  els.brushSizeVal.textContent = String(state.brushSize);
+});
+
+els.undoBrushBtn.addEventListener('click', async () => {
+  if (!state.workingCanvas || state.undoStack.length === 0) return;
+  const prev = state.undoStack.pop();
+  state.workingCanvas.getContext('2d').putImageData(prev, 0, 0);
+  els.undoBrushBtn.disabled = state.undoStack.length === 0;
+  await syncWorkingCanvasToOutput();
+});
+
+async function syncWorkingCanvasToOutput() {
+  if (!state.workingCanvas) return;
+  state.rawResultBlob = await new Promise((resolve) =>
+    state.workingCanvas.toBlob((blob) => resolve(blob), 'image/png')
+  );
+  await applyFeatherAndPreview(Number(els.featherRange.value));
+}
 
 let featherTimer = null;
 els.featherRange.addEventListener('input', () => {
@@ -378,8 +518,10 @@ els.customBgColor.addEventListener('input', (e) => {
   els.stage.style.background = e.target.value;
 });
 
-// Before/After comparison slider
+// Before/After comparison slider & Retouch brush
 let isDraggingSlider = false;
+let isPainting = false;
+let lastPaintPt = null;
 
 function updateSliderFromClientX(clientX) {
   const rect = els.compareContainer.getBoundingClientRect();
@@ -388,28 +530,138 @@ function updateSliderFromClientX(clientX) {
   setDividerPosition(pct);
 }
 
+function getCanvasCoords(clientX, clientY) {
+  const rect = els.resultImg.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const scaleX = state.width / rect.width;
+  const scaleY = state.height / rect.height;
+  return {
+    x: (clientX - rect.left) * scaleX,
+    y: (clientY - rect.top) * scaleY,
+    displayX: clientX - rect.left,
+    displayY: clientY - rect.top,
+    scaleX,
+  };
+}
+
+function updateBrushCursor(clientX, clientY) {
+  if (state.mode !== 'retouch') return;
+  const rect = els.resultImg.getBoundingClientRect();
+  if (rect.width <= 0) return;
+  const displayDiameter = state.brushSize * (rect.width / state.width);
+  const clampedDiameter = Math.max(8, displayDiameter);
+  els.brushCursor.style.width = `${clampedDiameter}px`;
+  els.brushCursor.style.height = `${clampedDiameter}px`;
+  els.brushCursor.style.left = `${clientX - rect.left}px`;
+  els.brushCursor.style.top = `${clientY - rect.top}px`;
+  els.brushCursor.classList.remove('hidden');
+}
+
+function paintBrushSegment(fromPt, toPt) {
+  if (!state.workingCanvas || !state.originalCanvas) return;
+  const ctx = state.workingCanvas.getContext('2d');
+  const radius = state.brushSize / 2;
+  const dist = Math.hypot(toPt.x - fromPt.x, toPt.y - fromPt.y);
+  const step = Math.max(1, radius * 0.25);
+  const steps = Math.max(1, Math.ceil(dist / step));
+
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = fromPt.x + (toPt.x - fromPt.x) * t;
+    const y = fromPt.y + (toPt.y - fromPt.y) * t;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    if (state.brushTool === 'restore') {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(state.originalCanvas, 0, 0);
+    } else {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000';
+      ctx.fillRect(x - radius - 1, y - radius - 1, radius * 2 + 2, radius * 2 + 2);
+    }
+    ctx.restore();
+  }
+}
+
+let previewUpdateRaf = null;
+function scheduleLivePreview() {
+  if (previewUpdateRaf) return;
+  previewUpdateRaf = requestAnimationFrame(() => {
+    previewUpdateRaf = null;
+    if (!state.workingCanvas) return;
+    els.resultImg.src = state.workingCanvas.toDataURL('image/png');
+  });
+}
+
 els.compareDivider.addEventListener('pointerdown', (e) => {
+  if (state.mode !== 'compare') return;
   isDraggingSlider = true;
   els.compareDivider.setPointerCapture(e.pointerId);
   updateSliderFromClientX(e.clientX);
 });
 
 els.compareContainer.addEventListener('pointerdown', (e) => {
-  if (e.target === els.compareDivider || els.compareDivider.contains(e.target)) return;
-  isDraggingSlider = true;
-  updateSliderFromClientX(e.clientX);
+  if (state.mode === 'compare') {
+    if (e.target === els.compareDivider || els.compareDivider.contains(e.target)) return;
+    isDraggingSlider = true;
+    updateSliderFromClientX(e.clientX);
+    return;
+  }
+
+  if (state.mode === 'retouch' && state.workingCanvas) {
+    const pt = getCanvasCoords(e.clientX, e.clientY);
+    if (!pt) return;
+    const wCtx = state.workingCanvas.getContext('2d');
+    state.undoStack.push(wCtx.getImageData(0, 0, state.width, state.height));
+    if (state.undoStack.length > 8) state.undoStack.shift();
+    els.undoBrushBtn.disabled = false;
+
+    isPainting = true;
+    lastPaintPt = pt;
+    paintBrushSegment(pt, pt);
+    scheduleLivePreview();
+    updateBrushCursor(e.clientX, e.clientY);
+  }
+});
+
+els.compareContainer.addEventListener('pointermove', (e) => {
+  if (state.mode === 'retouch') {
+    updateBrushCursor(e.clientX, e.clientY);
+  }
+});
+
+els.compareContainer.addEventListener('pointerleave', () => {
+  els.brushCursor.classList.add('hidden');
 });
 
 window.addEventListener('pointermove', (e) => {
-  if (!isDraggingSlider) return;
-  updateSliderFromClientX(e.clientX);
+  if (isDraggingSlider && state.mode === 'compare') {
+    updateSliderFromClientX(e.clientX);
+  } else if (isPainting && state.mode === 'retouch') {
+    const pt = getCanvasCoords(e.clientX, e.clientY);
+    if (!pt || !lastPaintPt) return;
+    paintBrushSegment(lastPaintPt, pt);
+    lastPaintPt = pt;
+    scheduleLivePreview();
+    updateBrushCursor(e.clientX, e.clientY);
+  }
 });
 
-window.addEventListener('pointerup', () => {
+window.addEventListener('pointerup', async () => {
   isDraggingSlider = false;
+  if (isPainting) {
+    isPainting = false;
+    lastPaintPt = null;
+    await syncWorkingCanvasToOutput();
+  }
 });
 
 els.compareDivider.addEventListener('keydown', (e) => {
+  if (state.mode !== 'compare') return;
   if (e.key === 'ArrowLeft') {
     e.preventDefault();
     setDividerPosition(state.splitPercent - 3);
