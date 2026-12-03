@@ -29,8 +29,14 @@ const els = {
   retouchTools: document.getElementById('retouchTools'),
   brushRestoreBtn: document.getElementById('brushRestoreBtn'),
   brushEraseBtn: document.getElementById('brushEraseBtn'),
+  shapeBrushBtn: document.getElementById('shapeBrushBtn'),
+  shapeBucketBtn: document.getElementById('shapeBucketBtn'),
+  brushSizeGroup: document.getElementById('brushSizeGroup'),
+  bucketToleranceGroup: document.getElementById('bucketToleranceGroup'),
   brushSizeRange: document.getElementById('brushSizeRange'),
   brushSizeVal: document.getElementById('brushSizeVal'),
+  bucketToleranceRange: document.getElementById('bucketToleranceRange'),
+  bucketToleranceVal: document.getElementById('bucketToleranceVal'),
   undoBrushBtn: document.getElementById('undoBrushBtn'),
   brushCursor: document.getElementById('brushCursor'),
   featherRange: document.getElementById('featherRange'),
@@ -58,7 +64,9 @@ const state = {
   splitPercent: 50,
   mode: 'compare', // 'compare' | 'retouch'
   brushTool: 'restore', // 'restore' | 'erase'
+  retouchShape: 'brush', // 'brush' | 'bucket'
   brushSize: 28,
+  bucketTolerance: 24,
   undoStack: [],
 };
 
@@ -487,6 +495,27 @@ async function syncWorkingCanvasToOutput() {
   await applyFeatherAndPreview(Number(els.featherRange.value));
 }
 
+function setRetouchShape(shape) {
+  state.retouchShape = shape;
+  const isBucket = shape === 'bucket';
+  els.shapeBrushBtn.classList.toggle('active', !isBucket);
+  els.shapeBucketBtn.classList.toggle('active', isBucket);
+  els.brushSizeGroup.classList.toggle('hidden', isBucket);
+  els.bucketToleranceGroup.classList.toggle('hidden', !isBucket);
+  els.compareContainer.classList.toggle('bucket-mode', isBucket);
+  if (isBucket) {
+    els.brushCursor.classList.add('hidden');
+  }
+}
+
+els.shapeBrushBtn.addEventListener('click', () => setRetouchShape('brush'));
+els.shapeBucketBtn.addEventListener('click', () => setRetouchShape('bucket'));
+
+els.bucketToleranceRange.addEventListener('input', () => {
+  state.bucketTolerance = Number(els.bucketToleranceRange.value);
+  els.bucketToleranceVal.textContent = String(state.bucketTolerance);
+});
+
 let featherTimer = null;
 els.featherRange.addEventListener('input', () => {
   const val = Number(els.featherRange.value);
@@ -545,7 +574,7 @@ function getCanvasCoords(clientX, clientY) {
 }
 
 function updateBrushCursor(clientX, clientY) {
-  if (state.mode !== 'retouch') return;
+  if (state.mode !== 'retouch' || state.retouchShape !== 'brush') return;
   const rect = els.resultImg.getBoundingClientRect();
   if (rect.width <= 0) return;
   const displayDiameter = state.brushSize * (rect.width / state.width);
@@ -555,6 +584,97 @@ function updateBrushCursor(clientX, clientY) {
   els.brushCursor.style.left = `${clientX - rect.left}px`;
   els.brushCursor.style.top = `${clientY - rect.top}px`;
   els.brushCursor.classList.remove('hidden');
+}
+
+function floodFillAt(startX, startY) {
+  if (!state.workingCanvas || !state.originalCanvas) return false;
+  const w = state.width;
+  const h = state.height;
+  const sx = Math.floor(startX);
+  const sy = Math.floor(startY);
+  if (sx < 0 || sx >= w || sy < 0 || sy >= h) return false;
+
+  const wCtx = state.workingCanvas.getContext('2d');
+  const oCtx = state.originalCanvas.getContext('2d');
+  const wImg = wCtx.getImageData(0, 0, w, h);
+  const oImg = oCtx.getImageData(0, 0, w, h);
+  const wd = wImg.data;
+  const od = oImg.data;
+
+  const seedIdx = (sy * w + sx) * 4;
+  const maxDiff = Math.round(state.bucketTolerance * 2.55);
+  const isRestore = state.brushTool === 'restore';
+
+  const sr = isRestore ? od[seedIdx] : wd[seedIdx];
+  const sg = isRestore ? od[seedIdx + 1] : wd[seedIdx + 1];
+  const sb = isRestore ? od[seedIdx + 2] : wd[seedIdx + 2];
+  const sa = wd[seedIdx + 3];
+
+  if (!isRestore && sa === 0) return false;
+
+  state.undoStack.push(new ImageData(new Uint8ClampedArray(wd), w, h));
+  if (state.undoStack.length > 8) state.undoStack.shift();
+  els.undoBrushBtn.disabled = false;
+
+  const visited = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let head = 0;
+  let tail = 0;
+  const startPos = sy * w + sx;
+  queue[tail++] = startPos;
+  visited[startPos] = 1;
+
+  while (head < tail) {
+    const pos = queue[head++];
+    const idx = pos * 4;
+
+    if (isRestore) {
+      wd[idx] = od[idx];
+      wd[idx + 1] = od[idx + 1];
+      wd[idx + 2] = od[idx + 2];
+      wd[idx + 3] = od[idx + 3];
+    } else {
+      wd[idx + 3] = 0;
+    }
+
+    const px = pos % w;
+    const py = (pos - px) / w;
+
+    // 4-connected neighbors
+    if (px > 0) tryPush(pos - 1);
+    if (px < w - 1) tryPush(pos + 1);
+    if (py > 0) tryPush(pos - w);
+    if (py < h - 1) tryPush(pos + w);
+  }
+
+  function tryPush(nPos) {
+    if (visited[nPos]) return;
+    const nIdx = nPos * 4;
+    if (isRestore) {
+      if (
+        Math.abs(od[nIdx] - sr) <= maxDiff &&
+        Math.abs(od[nIdx + 1] - sg) <= maxDiff &&
+        Math.abs(od[nIdx + 2] - sb) <= maxDiff
+      ) {
+        visited[nPos] = 1;
+        queue[tail++] = nPos;
+      }
+    } else {
+      if (
+        wd[nIdx + 3] > 0 &&
+        Math.abs(wd[nIdx] - sr) <= maxDiff &&
+        Math.abs(wd[nIdx + 1] - sg) <= maxDiff &&
+        Math.abs(wd[nIdx + 2] - sb) <= maxDiff &&
+        Math.abs(wd[nIdx + 3] - sa) <= maxDiff
+      ) {
+        visited[nPos] = 1;
+        queue[tail++] = nPos;
+      }
+    }
+  }
+
+  wCtx.putImageData(wImg, 0, 0);
+  return true;
 }
 
 function paintBrushSegment(fromPt, toPt) {
@@ -604,7 +724,7 @@ els.compareDivider.addEventListener('pointerdown', (e) => {
   updateSliderFromClientX(e.clientX);
 });
 
-els.compareContainer.addEventListener('pointerdown', (e) => {
+els.compareContainer.addEventListener('pointerdown', async (e) => {
   if (state.mode === 'compare') {
     if (e.target === els.compareDivider || els.compareDivider.contains(e.target)) return;
     isDraggingSlider = true;
@@ -615,6 +735,15 @@ els.compareContainer.addEventListener('pointerdown', (e) => {
   if (state.mode === 'retouch' && state.workingCanvas) {
     const pt = getCanvasCoords(e.clientX, e.clientY);
     if (!pt) return;
+
+    if (state.retouchShape === 'bucket') {
+      const changed = floodFillAt(pt.x, pt.y);
+      if (changed) {
+        await syncWorkingCanvasToOutput();
+      }
+      return;
+    }
+
     const wCtx = state.workingCanvas.getContext('2d');
     state.undoStack.push(wCtx.getImageData(0, 0, state.width, state.height));
     if (state.undoStack.length > 8) state.undoStack.shift();

@@ -96,13 +96,21 @@
           </div>
 
           <div id="retouchTools" class="retouch-tools hidden">
-            <div class="tool-group">
+            <div class="tool-group" role="group" aria-label="Acción de retoque">
               <button id="brushRestoreBtn" type="button" class="btn-tool active" title="Recuperar partes borradas de la imagen original">Restaurar</button>
               <button id="brushEraseBtn" type="button" class="btn-tool" title="Borrar restos del fondo">Borrar</button>
             </div>
-            <div class="brush-size-control">
+            <div class="tool-group" role="group" aria-label="Herramienta de retoque">
+              <button id="shapeBrushBtn" type="button" class="btn-tool btn-shape active" title="Pintar con pincel">Pincel</button>
+              <button id="shapeBucketBtn" type="button" class="btn-tool btn-shape" title="Rellenar área continua con bote de pintura">Bote</button>
+            </div>
+            <div id="brushSizeGroup" class="brush-size-control">
               <label for="brushSizeRange" class="control-label">Pincel: <strong id="brushSizeVal">28</strong> px</label>
               <input id="brushSizeRange" type="range" min="4" max="120" step="2" value="28" />
+            </div>
+            <div id="bucketToleranceGroup" class="brush-size-control hidden">
+              <label for="bucketToleranceRange" class="control-label">Tolerancia: <strong id="bucketToleranceVal">24</strong></label>
+              <input id="bucketToleranceRange" type="range" min="2" max="80" step="1" value="24" />
             </div>
             <button id="undoBrushBtn" type="button" class="btn btn-ghost btn-sm" disabled>Deshacer</button>
           </div>

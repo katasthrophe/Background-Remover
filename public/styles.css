@@ -460,6 +460,11 @@ kbd {
   color: #fca5a5;
 }
 
+.btn-tool.btn-shape.active {
+  background: rgba(99, 102, 241, 0.25);
+  color: #c7d2fe;
+}
+
 .brush-size-control {
   display: flex;
   align-items: center;
@@ -479,6 +484,10 @@ kbd {
 .compare-container.retouch-active {
   cursor: none;
   touch-action: none;
+}
+
+.compare-container.retouch-active.bucket-mode {
+  cursor: crosshair;
 }
 
 .brush-cursor {
