@@ -1,0 +1,420 @@
+import { removeBackground } from 'https://esm.sh/@imgly/background-removal@1.5.5';
+
+const els = {
+  dropZone: document.getElementById('dropZone'),
+  fileInput: document.getElementById('fileInput'),
+  selectFileBtn: document.getElementById('selectFileBtn'),
+  sampleBtn: document.getElementById('sampleBtn'),
+  workspace: document.getElementById('workspace'),
+  fileName: document.getElementById('fileName'),
+  fileDimensions: document.getElementById('fileDimensions'),
+  outputSize: document.getElementById('outputSize'),
+  stage: document.getElementById('stage'),
+  loadingOverlay: document.getElementById('loadingOverlay'),
+  loadingTitle: document.getElementById('loadingTitle'),
+  loadingDetail: document.getElementById('loadingDetail'),
+  progressBar: document.getElementById('progressBar'),
+  originalImg: document.getElementById('originalImg'),
+  resultImg: document.getElementById('resultImg'),
+  originalClip: document.getElementById('originalClip'),
+  compareContainer: document.getElementById('compareContainer'),
+  compareDivider: document.getElementById('compareDivider'),
+  newImageBtn: document.getElementById('newImageBtn'),
+  reprocessBtn: document.getElementById('reprocessBtn'),
+  downloadBtn: document.getElementById('downloadBtn'),
+  modelSelect: document.getElementById('modelSelect'),
+  featherRange: document.getElementById('featherRange'),
+  featherVal: document.getElementById('featherVal'),
+  customBgColor: document.getElementById('customBgColor'),
+  swatches: Array.from(document.querySelectorAll('.swatch[data-bg]')),
+  errorBanner: document.getElementById('errorBanner'),
+  errorText: document.getElementById('errorText'),
+  closeErrorBtn: document.getElementById('closeErrorBtn'),
+};
+
+const state = {
+  sourceBlob: null,
+  sourceUrl: null,
+  rawResultBlob: null,
+  finalResultBlob: null,
+  resultUrl: null,
+  baseName: 'imagen',
+  width: 0,
+  height: 0,
+  isProcessing: false,
+  splitPercent: 50,
+};
+
+function showError(message) {
+  els.errorText.textContent = message;
+  els.errorBanner.classList.remove('hidden');
+}
+
+function hideError() {
+  els.errorBanner.classList.add('hidden');
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  if (kb < 1024) return `${kb.toFixed(1)} KB`;
+  return `${(kb / 1024).toFixed(2)} MB`;
+}
+
+function setDividerPosition(percent) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  state.splitPercent = clamped;
+  els.originalClip.style.clipPath = `inset(0 ${100 - clamped}% 0 0)`;
+  els.compareDivider.style.left = `${clamped}%`;
+  els.compareDivider.setAttribute('aria-valuenow', String(Math.round(clamped)));
+}
+
+function setControlsEnabled(enabled) {
+  els.downloadBtn.disabled = !enabled;
+  els.reprocessBtn.disabled = !enabled;
+  els.featherRange.disabled = !enabled;
+}
+
+async function loadImageDimensions(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight, img });
+    img.onerror = () => reject(new Error('No se pudo leer la imagen seleccionada.'));
+    img.src = url;
+  });
+}
+
+async function handleNewFile(fileOrBlob, filename = 'imagen.png') {
+  hideError();
+  if (!fileOrBlob || !fileOrBlob.type.startsWith('image/')) {
+    showError('Por favor selecciona un archivo de imagen válido (PNG, JPG, WebP o AVIF).');
+    return;
+  }
+
+  if (state.sourceUrl) URL.revokeObjectURL(state.sourceUrl);
+  if (state.resultUrl) URL.revokeObjectURL(state.resultUrl);
+
+  state.sourceBlob = fileOrBlob;
+  state.sourceUrl = URL.createObjectURL(fileOrBlob);
+  state.rawResultBlob = null;
+  state.finalResultBlob = null;
+  state.resultUrl = null;
+  state.baseName = filename.replace(/\.[^/.]+$/, '') || 'imagen';
+
+  els.fileName.textContent = filename;
+  els.outputSize.classList.add('hidden');
+  els.featherRange.value = '0';
+  els.featherVal.textContent = '0';
+
+  try {
+    const { width, height } = await loadImageDimensions(state.sourceUrl);
+    state.width = width;
+    state.height = height;
+    els.fileDimensions.textContent = `${width} × ${height} px`;
+  } catch (err) {
+    showError(err.message);
+    return;
+  }
+
+  els.originalImg.src = state.sourceUrl;
+  els.resultImg.src = state.sourceUrl;
+  setDividerPosition(50);
+
+  els.dropZone.classList.add('hidden');
+  els.workspace.classList.remove('hidden');
+
+  await processCurrentImage();
+}
+
+function updateProgress(key, current, total) {
+  const pct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+  els.progressBar.style.width = `${pct}%`;
+
+  if (key.startsWith('fetch:')) {
+    els.loadingTitle.textContent = 'Descargando modelo de IA…';
+    els.loadingDetail.textContent = `Cargando recursos (${pct}%). Solo ocurre la primera vez.`;
+  } else if (key.startsWith('compute:')) {
+    els.loadingTitle.textContent = 'Eliminando el fondo en máxima calidad…';
+    els.loadingDetail.textContent = `Procesando píxeles a resolución original (${state.width} × ${state.height} px)…`;
+  }
+}
+
+async function processCurrentImage() {
+  if (!state.sourceBlob || state.isProcessing) return;
+  state.isProcessing = true;
+  setControlsEnabled(false);
+  hideError();
+
+  els.loadingOverlay.classList.remove('hidden');
+  els.progressBar.style.width = '8%';
+  els.loadingTitle.textContent = 'Preparando modelo de IA…';
+  els.loadingDetail.textContent = 'Analizando la imagen localmente en tu navegador.';
+
+  try {
+    const model = els.modelSelect.value;
+    const resultBlob = await removeBackground(state.sourceBlob, {
+      model,
+      output: {
+        format: 'image/png',
+        quality: 1,
+      },
+      progress: (key, current, total) => updateProgress(key, current, total),
+    });
+
+    state.rawResultBlob = resultBlob;
+    await applyFeatherAndPreview(Number(els.featherRange.value));
+    setDividerPosition(50);
+  } catch (err) {
+    console.error(err);
+    showError(
+      'Ocurrió un error al procesar la imagen con IA. Verifica tu conexión la primera vez que se descarga el modelo e inténtalo de nuevo.'
+    );
+  } finally {
+    state.isProcessing = false;
+    els.loadingOverlay.classList.add('hidden');
+    setControlsEnabled(Boolean(state.finalResultBlob));
+  }
+}
+
+async function applyFeatherAndPreview(featherPx) {
+  if (!state.rawResultBlob) return;
+
+  let outputBlob = state.rawResultBlob;
+
+  if (featherPx > 0) {
+    const tempUrl = URL.createObjectURL(state.rawResultBlob);
+    try {
+      const { img, width, height } = await loadImageDimensions(tempUrl);
+      const maskCanvas = document.createElement('canvas');
+      maskCanvas.width = width;
+      maskCanvas.height = height;
+      const maskCtx = maskCanvas.getContext('2d');
+      maskCtx.filter = `blur(${featherPx}px)`;
+      maskCtx.drawImage(img, 0, 0);
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = width;
+      outCanvas.height = height;
+      const outCtx = outCanvas.getContext('2d');
+      outCtx.drawImage(maskCanvas, 0, 0);
+      outCtx.globalCompositeOperation = 'source-in';
+      outCtx.drawImage(img, 0, 0);
+
+      outputBlob = await new Promise((resolve) =>
+        outCanvas.toBlob((blob) => resolve(blob), 'image/png')
+      );
+    } finally {
+      URL.revokeObjectURL(tempUrl);
+    }
+  }
+
+  if (state.resultUrl) URL.revokeObjectURL(state.resultUrl);
+  state.finalResultBlob = outputBlob;
+  state.resultUrl = URL.createObjectURL(outputBlob);
+  els.resultImg.src = state.resultUrl;
+
+  els.outputSize.textContent = `PNG · ${formatBytes(outputBlob.size)}`;
+  els.outputSize.classList.remove('hidden');
+}
+
+function downloadPng() {
+  if (!state.finalResultBlob) return;
+  const url = URL.createObjectURL(state.finalResultBlob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${state.baseName}-sin-fondo.png`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function createSampleImageBlob() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 900;
+  canvas.height = 700;
+  const ctx = canvas.getContext('2d');
+
+  // Rich studio gradient background
+  const bg = ctx.createLinearGradient(0, 0, 900, 700);
+  bg.addColorStop(0, '#1e3a8a');
+  bg.addColorStop(0.5, '#7c3aed');
+  bg.addColorStop(1, '#db2777');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 900, 700);
+
+  // Subtle floor shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(450, 560, 175, 32, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Foreground object: stylized ceramic vase / trophy
+  const objGrad = ctx.createLinearGradient(310, 150, 590, 550);
+  objGrad.addColorStop(0, '#fde047');
+  objGrad.addColorStop(0.5, '#f97316');
+  objGrad.addColorStop(1, '#ea580c');
+  ctx.fillStyle = objGrad;
+
+  ctx.beginPath();
+  ctx.moveTo(390, 180);
+  ctx.bezierCurveTo(360, 260, 290, 340, 330, 470);
+  ctx.bezierCurveTo(355, 535, 545, 535, 570, 470);
+  ctx.bezierCurveTo(610, 340, 540, 260, 510, 180);
+  ctx.closePath();
+  ctx.fill();
+
+  // Rim highlight
+  ctx.fillStyle = '#fef08a';
+  ctx.beginPath();
+  ctx.ellipse(450, 180, 62, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Glossy specular reflection
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(395, 355, 22, 85, -0.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
+// Event Listeners: File selection & Drag/Drop
+els.selectFileBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  els.fileInput.click();
+});
+
+els.dropZone.addEventListener('click', () => els.fileInput.click());
+els.dropZone.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    els.fileInput.click();
+  }
+});
+
+els.fileInput.addEventListener('change', (e) => {
+  const file = e.target.files?.[0];
+  if (file) handleNewFile(file, file.name);
+  e.target.value = '';
+});
+
+['dragenter', 'dragover'].forEach((evt) => {
+  els.dropZone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    els.dropZone.classList.add('dragover');
+  });
+});
+
+['dragleave', 'drop'].forEach((evt) => {
+  els.dropZone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    els.dropZone.classList.remove('dragover');
+  });
+});
+
+els.dropZone.addEventListener('drop', (e) => {
+  const file = e.dataTransfer?.files?.[0];
+  if (file) handleNewFile(file, file.name);
+});
+
+window.addEventListener('paste', (e) => {
+  const items = e.clipboardData?.items;
+  if (!items) return;
+  for (const item of items) {
+    if (item.type.startsWith('image/')) {
+      const blob = item.getAsFile();
+      if (blob) handleNewFile(blob, 'imagen-pegada.png');
+      break;
+    }
+  }
+});
+
+els.sampleBtn.addEventListener('click', async (e) => {
+  e.stopPropagation();
+  const blob = await createSampleImageBlob();
+  if (blob) handleNewFile(blob, 'ejemplo-estudio.png');
+});
+
+els.newImageBtn.addEventListener('click', () => {
+  els.workspace.classList.add('hidden');
+  els.dropZone.classList.remove('hidden');
+  hideError();
+});
+
+els.reprocessBtn.addEventListener('click', () => processCurrentImage());
+els.modelSelect.addEventListener('change', () => {
+  if (state.sourceBlob) processCurrentImage();
+});
+
+let featherTimer = null;
+els.featherRange.addEventListener('input', () => {
+  const val = Number(els.featherRange.value);
+  els.featherVal.textContent = String(val);
+  clearTimeout(featherTimer);
+  featherTimer = setTimeout(() => applyFeatherAndPreview(val), 80);
+});
+
+els.downloadBtn.addEventListener('click', downloadPng);
+els.closeErrorBtn.addEventListener('click', hideError);
+
+// Preview background swatches
+els.swatches.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    els.swatches.forEach((b) => b.classList.remove('active'));
+    document.querySelector('.swatch-custom')?.classList.remove('active');
+    btn.classList.add('active');
+
+    els.stage.style.background = '';
+    els.stage.classList.remove('bg-checker', 'bg-dark', 'bg-light');
+    els.stage.classList.add(`bg-${btn.dataset.bg}`);
+  });
+});
+
+els.customBgColor.addEventListener('input', (e) => {
+  els.swatches.forEach((b) => b.classList.remove('active'));
+  e.target.closest('.swatch-custom')?.classList.add('active');
+  els.stage.classList.remove('bg-checker', 'bg-dark', 'bg-light');
+  els.stage.style.background = e.target.value;
+});
+
+// Before/After comparison slider
+let isDraggingSlider = false;
+
+function updateSliderFromClientX(clientX) {
+  const rect = els.compareContainer.getBoundingClientRect();
+  if (rect.width <= 0) return;
+  const pct = ((clientX - rect.left) / rect.width) * 100;
+  setDividerPosition(pct);
+}
+
+els.compareDivider.addEventListener('pointerdown', (e) => {
+  isDraggingSlider = true;
+  els.compareDivider.setPointerCapture(e.pointerId);
+  updateSliderFromClientX(e.clientX);
+});
+
+els.compareContainer.addEventListener('pointerdown', (e) => {
+  if (e.target === els.compareDivider || els.compareDivider.contains(e.target)) return;
+  isDraggingSlider = true;
+  updateSliderFromClientX(e.clientX);
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!isDraggingSlider) return;
+  updateSliderFromClientX(e.clientX);
+});
+
+window.addEventListener('pointerup', () => {
+  isDraggingSlider = false;
+});
+
+els.compareDivider.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    setDividerPosition(state.splitPercent - 3);
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    setDividerPosition(state.splitPercent + 3);
+  }
+});

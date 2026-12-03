@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PureCut — Eliminador de Fondo HD en PNG</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="4" />
+            <circle cx="9" cy="9" r="2" />
+            <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+          </svg>
+        </div>
+        <div>
+          <h1>PureCut</h1>
+          <span class="subtitle">Eliminación de fondo con IA · PNG sin pérdida</span>
+        </div>
+      </div>
+
+      <div class="topbar-badges">
+        <span class="badge">100% Local en tu navegador</span>
+        <span class="badge badge-accent">Resolución Original · PNG</span>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Upload Zone -->
+      <section id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Subir o arrastrar una imagen">
+        <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/avif" hidden />
+        <div class="drop-zone-inner">
+          <div class="upload-graphic" aria-hidden="true">
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+          </div>
+          <h2>Arrastra tu imagen aquí</h2>
+          <p>Soporta PNG, JPG, WebP y AVIF. También puedes pegar con <kbd>Ctrl</kbd> + <kbd>V</kbd>.</p>
+          <div class="drop-actions">
+            <button id="selectFileBtn" type="button" class="btn btn-primary">Seleccionar imagen</button>
+            <button id="sampleBtn" type="button" class="btn btn-secondary">Probar con ejemplo</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Workspace (hidden until image is loaded) -->
+      <section id="workspace" class="workspace hidden" aria-live="polite">
+        <div class="workspace-toolbar">
+          <div class="file-meta">
+            <span id="fileName" class="file-name">imagen.png</span>
+            <span id="fileDimensions" class="file-dims">— × — px</span>
+            <span id="outputSize" class="file-size hidden"></span>
+          </div>
+
+          <div class="toolbar-controls">
+            <div class="bg-switcher" role="group" aria-label="Fondo de vista previa">
+              <span class="control-label">Vista previa:</span>
+              <button type="button" class="swatch active" data-bg="checker" title="Transparente (damero)"></button>
+              <button type="button" class="swatch swatch-dark" data-bg="dark" title="Fondo oscuro"></button>
+              <button type="button" class="swatch swatch-light" data-bg="light" title="Fondo claro"></button>
+              <label class="swatch swatch-custom" title="Color personalizado">
+                <input id="customBgColor" type="color" value="#10b981" />
+              </label>
+            </div>
+
+            <div class="quality-control">
+              <label for="modelSelect" class="control-label">Calidad IA:</label>
+              <select id="modelSelect" class="select-input">
+                <option value="isnet" selected>Máxima (ISNet HD)</option>
+                <option value="isnet_fp16">Rápida (FP16)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Preview Stage -->
+        <div id="stage" class="stage bg-checker">
+          <div id="loadingOverlay" class="loading-overlay hidden">
+            <div class="spinner"></div>
+            <p id="loadingTitle" class="loading-title">Preparando modelo de IA…</p>
+            <div class="progress-track">
+              <div id="progressBar" class="progress-bar" style="width: 0%"></div>
+            </div>
+            <p id="loadingDetail" class="loading-detail">La primera vez descarga el modelo (~40 MB) y lo guarda en caché.</p>
+          </div>
+
+          <div id="compareContainer" class="compare-container">
+            <img id="resultImg" class="stage-img" alt="Imagen sin fondo" />
+            <div id="originalClip" class="original-clip">
+              <img id="originalImg" class="stage-img" alt="Imagen original" />
+            </div>
+            <div id="compareDivider" class="compare-divider" role="slider" aria-label="Comparador antes y después" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
+              <div class="divider-handle" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <polyline points="15 18 9 12 15 6" />
+                </svg>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <polyline points="9 18 15 12 9 6" />
+                </svg>
+              </div>
+            </div>
+            <span class="tag tag-left">Original</span>
+            <span class="tag tag-right">Sin fondo (PNG)</span>
+          </div>
+        </div>
+
+        <!-- Bottom Action Bar -->
+        <div class="workspace-footer">
+          <div class="footer-left">
+            <button id="newImageBtn" type="button" class="btn btn-ghost">Cambiar imagen</button>
+            <button id="reprocessBtn" type="button" class="btn btn-secondary" disabled>Reprocesar</button>
+          </div>
+
+          <div class="footer-right">
+            <div class="feather-control">
+              <label for="featherRange" class="control-label">Suavizado de bordes: <strong id="featherVal">0</strong> px</label>
+              <input id="featherRange" type="range" min="0" max="4" step="0.5" value="0" disabled />
+            </div>
+            <button id="downloadBtn" type="button" class="btn btn-primary btn-download" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              Descargar PNG (Máxima calidad)
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div id="errorBanner" class="error-banner hidden" role="alert">
+        <span id="errorText"></span>
+        <button id="closeErrorBtn" type="button" aria-label="Cerrar error">&times;</button>
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
